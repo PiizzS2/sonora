@@ -2,38 +2,49 @@
 
 A terminal music app: download songs and albums with lyrics, then play them in a customizable purple TUI.
 
-![Sonora player](docs/screenshots/player.png)
+[Sonora website](https://piizzs2.github.io/sonora/) · [GitHub Releases](https://github.com/PiizzS2/sonora/releases)
 
-**Project:** https://github.com/PiizzS2/sonora
+![Sonora's full player with colored Braille album art and synced lyrics](docs/screenshots/player.png)
 
-## Install
+## Install Sonora v0.2.1
 
-**Linux** (Arch, Debian/Ubuntu, Fedora): extract the Linux archive from
-[Releases](https://github.com/PiizzS2/sonora/releases), then run `./install` from the extracted folder.
-For a Git checkout:
+### Windows
 
-```bash
-git clone https://github.com/PiizzS2/sonora.git
-cd sonora
-./install
-sonora
-```
+1. [Download the Windows ZIP](https://github.com/PiizzS2/sonora/releases/download/v0.2.1/Sonora-v0.2.1-Windows.zip) and extract it.
+2. Install Python 3.11 or newer if needed. In PowerShell, run `winget install -e --id Python.Python.3.12`.
+3. Open Windows Terminal in the extracted folder and run:
 
-**Windows**
+   ```powershell
+   .\install.bat
+   .\sonora.bat
+   ```
 
-1. Extract the Windows ZIP from [Releases](https://github.com/PiizzS2/sonora/releases).
-2. Install Python 3.11+ (`winget install -e --id Python.Python.3.12`). The installer accepts either `py` or `python`.
-3. Open Windows Terminal in the extracted folder and run `.\install.bat`. If MPV or FFmpeg is missing, the installer downloads a verified x64 build into `%LOCALAPPDATA%\Sonora\tools`.
-4. Run `.\sonora.bat` from the same folder.
+The installer downloads and verifies MPV and FFmpeg for x64 if they’re missing.
 
-To update, extract the new archive and run its installer. Music, playlists, favorites and settings live outside the installation folder.
+### Linux
 
-Press `?` to open the Help tab with every key (Esc or `?` again to go back).
+1. [Download the Linux archive](https://github.com/PiizzS2/sonora/releases/download/v0.2.1/Sonora-v0.2.1-Linux.tar.gz) and extract it.
+2. Open a terminal in the extracted folder and run:
+
+   ```bash
+   ./install
+   sonora
+   ```
+
+The installer can install system dependencies on Arch, Debian/Ubuntu, and Fedora. If your shell can’t find `sonora`, run `~/.local/bin/sonora`.
+
+You can also clone the repository and run `./install` from the checkout. To update, install from the new archive. Music, playlists, favorites, and settings are stored separately.
+
+## Compact player
+
+The Player switches to a compact view below 80 columns or 22 rows. It keeps the album cover, previous and next track, play and pause, and volume. Resize the terminal to return to the full view.
+
+![Sonora's compact player with the album cover and controls](docs/screenshots/compact.png)
+
+Press `?` in Sonora to open the Help tab with all shortcuts. Press Esc or `?` again to go back.
 
 ## Config
 Linux ~/.config/sonora/config.toml · Windows %APPDATA%\sonora\config.toml
-
-The Player switches to a compact view below 80 columns or 22 rows. It keeps the album cover, playback controls, and volume. Resize the terminal to return to the full view.
 
 Album covers use colored Braille dots by default, with the terminal background visible between the dots. Set `cover_style = "braille-mono"` under `[player]` for monochrome dots.
 
