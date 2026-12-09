@@ -22,9 +22,9 @@ sonora
 **Windows**
 
 1. Extract the Windows ZIP from [Releases](https://github.com/PiizzS2/sonora/releases).
-2. Install Python 3.11+ with its launcher (`winget install -e --id Python.Python.3.12`) and an [MPV Windows build](https://mpv.io/installation/). Add the folder containing `mpv.exe` to PATH.
-3. Open Windows Terminal in the extracted folder and run `.\install.bat`. It sets up a private Python environment and installs FFmpeg through WinGet if needed.
-4. Open a new Windows Terminal so any PATH changes take effect, then run `.\sonora.bat` from the same folder.
+2. Install Python 3.11+ (`winget install -e --id Python.Python.3.12`). The installer accepts either `py` or `python`.
+3. Open Windows Terminal in the extracted folder and run `.\install.bat`. If MPV or FFmpeg is missing, the installer downloads a verified x64 build into `%LOCALAPPDATA%\Sonora\tools`.
+4. Run `.\sonora.bat` from the same folder.
 
 To update, extract the new archive and run its installer. Music, playlists, favorites and settings live outside the installation folder.
 
@@ -34,6 +34,8 @@ Press `?` to open the Help tab with every key (Esc or `?` again to go back).
 Linux ~/.config/sonora/config.toml · Windows %APPDATA%\sonora\config.toml
 
 The Player switches to a compact view below 80 columns or 22 rows. It keeps the album cover, playback controls, and volume. Resize the terminal to return to the full view.
+
+Album covers use colored Braille dots by default, with the terminal background visible between the dots. Set `cover_style = "braille-mono"` under `[player]` for monochrome dots.
 
 Sonora uses your terminal's background and opacity by default. In Settings (F3), choose **Terminal** to use its text and accent colors as well, or use **Terminal background** to switch between the terminal and Sonora backgrounds with a Sonora palette. Press **Save** to keep your choice.
 

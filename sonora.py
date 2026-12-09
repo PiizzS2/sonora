@@ -21,7 +21,7 @@ from textual.widgets.option_list import Option
 IS_WIN = os.name == "nt"
 CONFIG_BASE = Path(os.environ.get("APPDATA", Path.home())) if IS_WIN else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 CONFIG_FILE = CONFIG_BASE / "sonora" / "config.toml"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 DEFAULT_TOML = """\
 music_dir = "~/Music/Sonora"
@@ -44,7 +44,7 @@ cover_chars = " .:-=+*#%@"      # ASCII cover ramp, dark -> light
 lyric_window = 3               # lyric lines shown at once
 volume = 80
 cover_mode = "album"           # "album" = the song cover, "star" = rotating ASCII star (key: c)
-cover_style = "braille"        # braille (sharpest) | blocks (color) | ascii
+cover_style = "braille"        # braille (color dots) | braille-mono | blocks | ascii
 cover_cols = 120               # max cover width in terminal cells
 stars = true                   # twinkling star decorations
 splash = true                  # rotating star -> SONORA logo when opening, and the same in reverse when quitting
@@ -905,7 +905,7 @@ def compute_wave(path, n=320):
 def load_cover(path):
     """Embedded cover art as a square RGB PIL image ('pillow' if Pillow is missing, None if no cover)."""
     try:
-        from PIL import Image, ImageOps
+        from PIL import Image
     except ImportError:
         return "pillow"
     tmp = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
@@ -924,7 +924,7 @@ def load_cover(path):
     w, h = img.size
     side = min(w, h)
     left, top = (w - side) // 2, (h - side) // 2
-    return ImageOps.autocontrast(img.crop((left, top, left + side, top + side)))
+    return img.crop((left, top, left + side, top + side))
 
 
 DOTS = ((0x01, 0x08), (0x02, 0x10), (0x04, 0x20), (0x40, 0x80))   # braille dot bits [row][col]
@@ -941,7 +941,7 @@ def blend_color(a, b, t):
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(pa, pb))
 
 
-def braille_from(pixels, W, cols, rows, thr, style):
+def braille_from(pixels, W, cols, rows, thr, style, colors=None):
     """pixels: W*(rows*4) bytes; a dot is lit when value > thr. 8 pixels per terminal cell."""
     lines = []
     for r in range(rows):
@@ -956,13 +956,25 @@ def braille_from(pixels, W, cols, rows, thr, style):
                     bits |= DOTS[dy][1]
             line.append(chr(0x2800 + bits))
         lines.append("".join(line))
-    return Text("\n".join(lines), style=style, no_wrap=True)
+    text = Text("\n".join(lines), style=style, no_wrap=True)
+    if colors is not None:
+        for row, line in enumerate(lines):
+            for col, character in enumerate(line):
+                if character != "\u2800":
+                    start = (row * cols + col) * 3
+                    ink = "#%02x%02x%02x" % tuple(colors[start:start + 3])
+                    offset = row * (cols + 1) + col
+                    text.stylize(ink, offset, offset + 1)
+    return text
 
 
 def cover_text(img, cols, style, palette):
+    from PIL import ImageOps
+
     rows = max(1, cols // 2)                      # a cell is ~2x taller than wide
+    contrast = ImageOps.autocontrast(img)
     if style == "blocks":                         # colour, 2 pixels per cell via half blocks
-        small = img.resize((cols, rows * 2))
+        small = contrast.resize((cols, rows * 2))
         px = small.load()
         out = Text(no_wrap=True)
         for r in range(rows):
@@ -972,7 +984,7 @@ def cover_text(img, cols, style, palette):
             if r < rows - 1:
                 out.append("\n")
         return out
-    gray = img.convert("L")
+    gray = contrast.convert("L")
     if style == "ascii":
         small = gray.resize((cols, rows))
         data, chars = small.tobytes(), palette["cover_chars"]
@@ -982,7 +994,8 @@ def cover_text(img, cols, style, palette):
     # braille: 2x4 dots per cell + Floyd-Steinberg dithering = by far the sharpest
     lut = [0 if v < 30 else int(255 * ((v - 30) / 225) ** 1.3) for v in range(256)]   # crush dark noise, keep highlights
     bw = gray.point(lut).resize((cols * 2, rows * 4)).convert("1").convert("L").tobytes()
-    return braille_from(bw, cols * 2, cols, rows, 127, palette["text"])
+    colors = img.resize((cols, rows)).tobytes() if style == "braille" else None
+    return braille_from(bw, cols * 2, cols, rows, 127, palette["text"], colors)
 
 
 STAR_N, _star_mask, _star_grid = 96, None, {}
@@ -2583,9 +2596,13 @@ def main():
     if sys.argv[1:] == ["--version"]:
         print(f"Sonora {VERSION}")
         return
+    if IS_WIN:
+        from windows_tools import configure_path
+
+        configure_path()
     missing = [b for b in ("mpv", "ffmpeg") if not shutil.which(b)]
     if missing:
-        hint = "see the Windows installation instructions in README.md" if IS_WIN else "run ./install"
+        hint = "run install.bat" if IS_WIN else "run ./install"
         sys.exit(f"missing programs: {', '.join(missing)}  ->  {hint}")
     Sonora().run()
 
