@@ -4,11 +4,13 @@ A terminal music app: download songs and albums with lyrics, then play them in a
 
 ![Sonora player](docs/screenshots/player.png)
 
-**Website:** https://github.com/yourname
+**Project:** https://github.com/PiizzS2/sonora
 
 ## Install
 
-**Linux** (Arch, Debian/Ubuntu, Fedora)
+**Linux** (Arch, Debian/Ubuntu, Fedora): extract the Linux archive from
+[Releases](https://github.com/PiizzS2/sonora/releases), then run `./install` from the extracted folder.
+For a Git checkout:
 
 ```bash
 git clone https://github.com/PiizzS2/sonora.git
@@ -17,14 +19,23 @@ cd sonora
 sonora
 ```
 
-**Windows**: needs Python 3.11+ (`winget install Python.Python.3.12`). Download the repo, double-click `install.bat` (use Windows Terminal, not the old cmd window), then run `sonora.bat`.
+**Windows**
 
-The installer sets up mpv, ffmpeg and a private Python venv, and creates a `sonora` command.
+1. Extract the Windows ZIP from [Releases](https://github.com/PiizzS2/sonora/releases).
+2. Install Python 3.11+ with its launcher (`winget install -e --id Python.Python.3.12`) and an [MPV Windows build](https://mpv.io/installation/). Add the folder containing `mpv.exe` to PATH.
+3. Open Windows Terminal in the extracted folder and run `.\install.bat`. It sets up a private Python environment and installs FFmpeg through WinGet if needed.
+4. Open a new Windows Terminal so any PATH changes take effect, then run `.\sonora.bat` from the same folder.
+
+To update, extract the new archive and run its installer. Music, playlists, favorites and settings live outside the installation folder.
 
 Press `?` to open the Help tab with every key (Esc or `?` again to go back).
 
 ## Config
 Linux ~/.config/sonora/config.toml · Windows %APPDATA%\sonora\config.toml
+
+The Player switches to a compact view below 80 columns or 22 rows. It keeps the album cover, playback controls, and volume. Resize the terminal to return to the full view.
+
+Sonora uses your terminal's background and opacity by default. In Settings (F3), choose **Terminal** to use its text and accent colors as well, or use **Terminal background** to switch between the terminal and Sonora backgrounds with a Sonora palette. Press **Save** to keep your choice.
 
 ## Keys (change them in ~/.config/sonora/config.toml)
 F1 player · F2 download · Enter play/download · p pause · n/b next/prev
@@ -41,7 +52,6 @@ Collection (Player tab): tabs ALL SONGS / FAVORITES / PLAYLISTS / QUEUE (click, 
 Queue tab: "up next" songs play first, then the rest of the list you started from. Enter jumps to a row, d removes it.
 Sonora remembers volume, shuffle, repeat, sort and the last song + position (paused on launch).
 Files in <config dir>/sonora: collection.json (playlists, favorites, album fixes), state.json (last session).
-To revert: put back the old sonora.py and delete those json files.
 
 ## Downloading
 F2, type a song name + Enter, pick a result + Enter.

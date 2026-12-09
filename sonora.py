@@ -10,7 +10,7 @@ from pathlib import Path
 from string import Template
 
 from rich.text import Text
-from textual import work
+from textual import events, work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -21,6 +21,7 @@ from textual.widgets.option_list import Option
 IS_WIN = os.name == "nt"
 CONFIG_BASE = Path(os.environ.get("APPDATA", Path.home())) if IS_WIN else Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 CONFIG_FILE = CONFIG_BASE / "sonora" / "config.toml"
+VERSION = "0.2.0"
 
 DEFAULT_TOML = """\
 music_dir = "~/Music/Sonora"
@@ -28,6 +29,8 @@ audio_format = "mp3"          # mp3, m4a, opus, flac
 lyrics_sources = ["lrclib", "azlyrics", "genius"]   # tried in order, first hit wins
 
 [theme]                         # edit here, or live in the Settings tab (F3)
+mode = "sonora"                 # "terminal" inherits the terminal palette and background
+terminal_background = true     # use the terminal background with Sonora colors
 background = "#130b22"          # deep violet
 panel = "#1b1130"
 text = "#e8dcff"                # soft lilac
@@ -101,9 +104,10 @@ def load_config():
 
 
 CFG = load_config()
-THEME = CFG["theme"]
 
 COLOR_KEYS = ("background", "panel", "text", "accent", "accent2", "line", "dim")
+TERMINAL_COLORS = dict(background="default", panel="default", text="default", accent="magenta",
+                       accent2="bright_magenta", line="blue", dim="bright_black")
 SLOT_INFO = {"background": "page background", "panel": "bars / hover", "text": "main text", "accent": "highlights",
              "accent2": "lyrics, gradients", "line": "idle borders", "dim": "muted text"}
 PRESETS = {
@@ -127,7 +131,10 @@ def norm_hex(s):
 
 def save_theme(theme):
     """Write the [theme] block into config.toml, leaving every other setting untouched."""
-    block = "[theme]\n" + "".join(f'{k} = "{theme[k]}"\n' for k in COLOR_KEYS) + f"cover_chars = {json.dumps(theme['cover_chars'])}\n"
+    block = "[theme]\n" + "".join(
+        f"{key} = {json.dumps(theme[key])}\n"
+        for key in ("mode", "terminal_background", *COLOR_KEYS, "cover_chars")
+    )
     text = CONFIG_FILE.read_text(encoding="utf-8") if CONFIG_FILE.exists() else ""
     if re.search(r"(?m)^\[theme\]", text):
         text = re.sub(r"(?ms)^\[theme\][^\n]*\n.*?(?=^\[|\Z)", lambda m: block + "\n", text, count=1)
@@ -154,9 +161,9 @@ Input:focus { border: tall ${accent}; }
 #listpanel:focus-within { border: round ${accent}; }
 DataTable { height: 1fr; border: none; }
 DataTable > .datatable--header { background: ${background}; color: ${accent}; text-style: bold; }
-DataTable > .datatable--cursor { background: ${accent}; color: ${background}; text-style: bold; }
+DataTable > .datatable--cursor { background: ${accent}; color: ${selection}; text-style: bold; }
 DataTable > .datatable--hover { background: ${panel}; }
-OptionList > .option-list--option-highlighted { background: ${accent}; color: ${background}; }
+OptionList > .option-list--option-highlighted { background: ${accent}; color: ${selection}; }
 OptionList > .option-list--option-hover { background: ${panel}; }
 #rightpanel { width: 45%; height: 1fr; border: round ${line}; padding: 0 1; }
 #stars_top { width: 100%; height: 2; }
@@ -174,6 +181,15 @@ Button { width: 1fr; min-width: 9; height: 3; color: ${text}; border: round ${li
 Button:hover { border: round ${accent2}; color: ${accent2}; background: ${panel}; }
 Button:focus { border: round ${accent}; text-style: bold; }
 #volume { width: 100%; height: 1; margin-left: 1; }
+#pages.-compact-player > ContentTabs { display: none; }
+Screen.-compact #player #listpanel, Screen.-compact #player #progress,
+Screen.-compact #player #title, Screen.-compact #player #lyrics,
+Screen.-compact #player #stars_top, Screen.-compact #player #stars_bot { display: none; }
+Screen.-compact #player #rightpanel { width: 100%; border: none; padding: 0 1; }
+Screen.-compact #player #bottom, Screen.-compact #player #controls { height: 4; }
+Screen.-compact #player #controls { width: 100%; padding: 0 1; }
+Screen.-compact #player #controls Button { min-width: 3; }
+Screen.-compact #player #volume { margin-left: 0; }
 OptionList { height: 1fr; border: none; }
 RichLog { height: 1fr; border: none; }
 #dl_top { height: 2fr; }
@@ -190,6 +206,7 @@ RichLog { height: 1fr; border: none; }
 #presetpanel { width: 40%; height: 1fr; border: round ${line}; }
 #slotpanel { width: 60%; height: 1fr; border: round ${line}; padding: 0 1; overflow-y: auto; }
 #presetpanel:focus-within, #slotpanel:focus-within { border: round ${accent}; }
+#terminal_background { width: 100%; height: 3; }
 #slots { height: 7; }
 #hexlabel { width: 100%; height: 1; margin-top: 1; color: ${dim}; }
 #set_status { width: 100%; height: 1; margin-top: 1; color: ${dim}; }
@@ -204,10 +221,10 @@ SplashScreen { background: ${background}; }
 #tool_status { width: 100%; height: 1; color: ${dim}; }
 #helppanel { height: 1fr; border: round ${line}; padding: 1 2; }
 #helptext { width: 100%; height: auto; }
-""").substitute(**{k: f"$sn-{k}" for k in COLOR_KEYS}, lift=CFG["player"]["lift"])
+""").substitute(**{k: f"$sn-{k}" for k in COLOR_KEYS}, selection="$sn-selection", lift=CFG["player"]["lift"])
 
 # ───────────────────────────── lyrics ─────────────────────────────
-UA = {"User-Agent": "sonora/0.1"}
+UA = {"User-Agent": f"sonora/{VERSION}"}
 
 
 def http_json(url):
@@ -708,7 +725,7 @@ class SplashScreen(ModalScreen):
         if box.width < 4 or box.height < 3:
             return
         tt = e if self.smode == "intro" else SPLASH_TOTAL - e
-        self.query_one("#splash", Static).update(splash_frame(tt, box.width, box.height, THEME, int(time.time() / 0.25)))
+        self.query_one("#splash", Static).update(splash_frame(tt, box.width, box.height, self.app.palette, int(time.time() / 0.25)))
         if self.smode == "outro" and self.app.mpv:                 # the music fades out with the animation
             v = int(self.app.volume * max(0.0, 1 - e / SPLASH_TOTAL))
             if v != self._vol:
@@ -837,7 +854,7 @@ def help_groups(k):
     ]
 
 
-def build_help(keys):
+def build_help(keys, palette):
     """The Help page: every key, grouped in two columns."""
     from rich.table import Table
     grid = Table.grid(padding=(0, 6), expand=False)
@@ -847,10 +864,10 @@ def build_help(keys):
     for row in range(0, len(groups), 2):
         cells = []
         for title, items in groups[row:row + 2]:
-            t = Text(title + "\n", style=f"bold {THEME['accent']}")
+            t = Text(title + "\n", style=f"bold {palette['accent']}")
             for ks, what in items:
-                t.append(f"{ks:<10}", style=f"bold {THEME['accent2']}")
-                t.append(what + "\n", style=THEME["text"])
+                t.append(f"{ks:<10}", style=f"bold {palette['accent2']}")
+                t.append(what + "\n", style=palette["text"])
             cells.append(t)
         while len(cells) < 2:
             cells.append(Text(""))
@@ -916,8 +933,10 @@ STARS = ("·", "✦", "⋆", "✧", "˙", "+")        # twinkling stars
 DECO = "✦ {} ✦"                              # ornament around panel titles
 
 
-def lerp_hex(a, b, t):
-    """Blend two #rrggbb colours (t = 0..1)."""
+def blend_color(a, b, t):
+    """Blend RGB colors, or use the nearest palette color for ANSI colors."""
+    if not a.startswith("#") or not b.startswith("#"):
+        return a if t < 0.5 else b
     pa, pb = (int(a[i:i + 2], 16) for i in (1, 3, 5)), (int(b[i:i + 2], 16) for i in (1, 3, 5))
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(pa, pb))
 
@@ -940,7 +959,7 @@ def braille_from(pixels, W, cols, rows, thr, style):
     return Text("\n".join(lines), style=style, no_wrap=True)
 
 
-def cover_text(img, cols, style):
+def cover_text(img, cols, style, palette):
     rows = max(1, cols // 2)                      # a cell is ~2x taller than wide
     if style == "blocks":                         # colour, 2 pixels per cell via half blocks
         small = img.resize((cols, rows * 2))
@@ -956,14 +975,14 @@ def cover_text(img, cols, style):
     gray = img.convert("L")
     if style == "ascii":
         small = gray.resize((cols, rows))
-        data, chars = small.tobytes(), THEME["cover_chars"]
+        data, chars = small.tobytes(), palette["cover_chars"]
         n = len(chars) - 1
         return Text("\n".join("".join(chars[data[y * cols + x] * n // 255] for x in range(cols))
-                              for y in range(rows)), style=THEME["text"], no_wrap=True)
+                              for y in range(rows)), style=palette["text"], no_wrap=True)
     # braille: 2x4 dots per cell + Floyd-Steinberg dithering = by far the sharpest
     lut = [0 if v < 30 else int(255 * ((v - 30) / 225) ** 1.3) for v in range(256)]   # crush dark noise, keep highlights
     bw = gray.point(lut).resize((cols * 2, rows * 4)).convert("1").convert("L").tobytes()
-    return braille_from(bw, cols * 2, cols, rows, 127, THEME["text"])
+    return braille_from(bw, cols * 2, cols, rows, 127, palette["text"])
 
 
 STAR_N, _star_mask, _star_grid = 96, None, {}
@@ -1082,6 +1101,8 @@ def splash_frame(tt, W, H, th, frame):
     clamp = lambda v: max(0.0, min(1.0, v))
     T_IN, T_D0, T_D1, T_F0 = 0.9, 1.2, 2.2, 3.1
     bg, acc, acc2, dim, txt = th["background"], th["accent"], th["accent2"], th["dim"], th["text"]
+    if bg == "default":
+        bg = dim
     logo, (lx, ly, lw, lh) = logo_cells(W, H)
     p, fade = clamp((tt - T_D0) / (T_D1 - T_D0)), clamp((tt - T_F0) / (SPLASH_TOTAL - T_F0))
     star = {}
@@ -1095,7 +1116,7 @@ def splash_frame(tt, W, H, th, frame):
             for i, ch in enumerate(ln):
                 if ch not in " \u2800":
                     star[(left + i, top + j)] = ch
-    star_col = lerp_hex(bg, acc, clamp(tt / 0.45))
+    star_col = blend_color(bg, acc, clamp(tt / 0.45))
     spark_rows = {ly - 2, ly + lh + 1} if p >= 1 else set()
     out = Text(no_wrap=True)
     for y in range(H):
@@ -1109,7 +1130,7 @@ def splash_frame(tt, W, H, th, frame):
             ch, col = " ", None
             lc, sc = logo.get((x, y)), star.get((x, y))
             if lc and p >= 0.5 * (x / W) + 0.5 * hash01(x, y, 1):
-                ch, col = lc[0], lerp_hex(lerp_hex(acc, acc2, lc[1]), bg, fade)
+                ch, col = lc[0], blend_color(blend_color(acc, acc2, lc[1]), bg, fade)
             elif sc:
                 gone = 0.1 + 0.9 * hash01(x, y, 2)
                 if p < gone:
@@ -1117,7 +1138,7 @@ def splash_frame(tt, W, H, th, frame):
                     col = txt if (p > 0 and gone - p < 0.08) else star_col
             elif y in spark_rows and hash01(x, y, 3) < 0.07:
                 ch = STARS[int(hash01(x, y, 4) * len(STARS) + frame) % len(STARS)]
-                col = lerp_hex(acc if hash01(x, y, 5) > 0.5 else dim, bg, fade)
+                col = blend_color(acc if hash01(x, y, 5) > 0.5 else dim, bg, fade)
             if col != run_col:
                 flush()
                 run_col = col
@@ -1137,23 +1158,27 @@ def seek_cells(w, wave, frac, head, hover, paused, th):
     else:                                                    # still decoding: gentle placeholder ripple
         raw = [0.2 + 0.1 * math.sin(c * 0.9) + 0.05 * math.sin(c * 0.37) for c in range(w)]
     vals = [(raw[max(0, c - 1)] + 2 * raw[c] + raw[min(w - 1, c + 1)]) / 4 for c in range(w)]   # light smoothing
-    bg, upcoming = th["background"], lerp_hex(th["line"], th["dim"], 0.3)
+    bg, upcoming = th["background"], blend_color(th["line"], th["dim"], 0.3)
     top, bot = [], []
     for c, v in enumerate(vals):
         k = max(1, min(8, round(v * 8)))
         if c == head:
             col, k = (th["dim"] if paused else th["text"]), 8
         elif head is not None and c < head:
-            col = lerp_hex(th["accent"], th["accent2"], c / max(1, w - 1))
+            col = blend_color(th["accent"], th["accent2"], c / max(1, w - 1))
             d = head - c
             if d <= 6:
-                col = lerp_hex(col, th["text"], 0.55 * (1 - d / 7))     # comet tail
+                col = blend_color(col, th["text"], 0.55 * (1 - d / 7))     # comet tail
         else:
             col = upcoming
         if c == hover and c != head:
-            col, k = lerp_hex(th["accent2"], bg, 0.25), max(k, 6)
+            col, k = blend_color(th["accent2"], bg, 0.25), max(k, 6)
         top.append((BLOCKS[k], col))
-        bot.append((BLOCKS[8 - k], f"{bg} on {col}"))
+        if bg == "default":
+            # Upper blocks keep the waveform's empty space in the terminal background.
+            bot.append(("▔" if k < 3 else "▀" if k < 7 else "█", col))
+        else:
+            bot.append((BLOCKS[8 - k], f"{bg} on {col}"))
     return top, bot
 
 
@@ -1174,23 +1199,49 @@ class Seekbar(Static):
 
 
 class Volbar(Static):
-    PREFIX, WIDTH = 6, 18        # "VOL  ▕" then 18 cells
+    PREFIX = "VOL  ▕"
+    WIDTH = 18
+
+    @property
+    def track_width(self):
+        return max(1, min(self.WIDTH, self.content_size.width - len(self.PREFIX) - len("▏ 100%")))
 
     def on_click(self, e):
-        self.app.set_volume(abs=round(max(0, min(1, (e.x - self.PREFIX) / self.WIDTH)) * 100))
+        fraction = (e.x - len(self.PREFIX)) / max(1, self.track_width - 1)
+        self.app.set_volume(abs=round(max(0, min(1, fraction)) * 100))
+
+    def on_resize(self, e):
+        self.app.render_volume()
 
 
 # ───────────────────────────── app ─────────────────────────────
 class Sonora(App):
     CSS = CSS
+    COMPACT_WIDTH = 80
+    COMPACT_HEIGHT = 22
+
+    @property
+    def terminal_theme(self):
+        return self.custom_theme["mode"] == "terminal"
+
+    @property
+    def palette(self):
+        colors = {**self.custom_theme, **TERMINAL_COLORS} if self.terminal_theme else dict(self.custom_theme)
+        if self.custom_theme["terminal_background"]:
+            colors["background"] = "default"
+        return colors
 
     def get_css_variables(self):
         v = super().get_css_variables()
-        v.update({f"sn-{k}": THEME[k] for k in COLOR_KEYS})     # our palette, changeable at runtime
+        colors = self.palette
+        v.update({f"sn-{k}": colors[k] if colors[k].startswith("#") else f"ansi_{colors[k]}" for k in COLOR_KEYS})
+        v["sn-selection"] = "ansi_black" if self.terminal_theme else self.custom_theme["background"]
         return v
 
     def __init__(self):
-        super().__init__()
+        self.custom_theme = dict(CFG["theme"])
+        super().__init__(ansi_color=True)
+        self.compact = self._layout_ready = False
         self._slot = None
         self._seek_last = None
         self.cfg = CFG
@@ -1226,7 +1277,7 @@ class Sonora(App):
         return (stack[0] if stack else super()).query_one(selector, expect_type)
 
     def compose(self) -> ComposeResult:
-        with TabbedContent(initial="player"):
+        with TabbedContent(initial="player", id="pages"):
             with TabPane("Player", id="player"):
                 with Horizontal(id="main"):
                     with Vertical(id="listpanel"):
@@ -1245,9 +1296,9 @@ class Sonora(App):
                         yield Static(id="times")
                     with Vertical(id="controls"):
                         with Horizontal(classes="btnrow"):
-                            yield Button("‹‹ PREV", id="prev")
-                            yield Button("PAUSE", id="pp")
-                            yield Button("NEXT ››", id="next")
+                            yield Button("‹‹ PREV", id="prev", tooltip="Previous track")
+                            yield Button("PLAY", id="pp", tooltip="Play or pause")
+                            yield Button("NEXT ››", id="next", tooltip="Next track")
                         yield Volbar(id="volume")
             with TabPane("Download", id="download"):
                 with Horizontal(id="dl_top"):
@@ -1271,6 +1322,7 @@ class Sonora(App):
                 with Horizontal(id="set_top"):
                     with Vertical(id="presetpanel"):
                         yield OptionList(id="presets")
+                        yield Button("Terminal background: on", id="terminal_background")
                     with Vertical(id="slotpanel"):
                         yield OptionList(id="slots")
                         yield Static(id="hexlabel")
@@ -1299,6 +1351,27 @@ class Sonora(App):
         back = getattr(self, "_before_help", "player")
         {"download": self.do_tab_download, "settings": self.do_tab_settings}.get(back, self.do_tab_player)()
 
+    def update_layout(self, size):
+        pages = self.query_one(TabbedContent)
+        compact = size.width < self.COMPACT_WIDTH or size.height < self.COMPACT_HEIGHT
+        entering = compact and not self.compact
+        self.compact = compact
+        pages.screen.set_class(compact, "-compact")
+        pages.set_class(compact and pages.active == "player", "-compact-player")
+        self.query_one("#prev", Button).label = "‹‹" if compact else "‹‹ PREV"
+        self.query_one("#next", Button).label = "››" if compact else "NEXT ››"
+        self.update_play_button()
+        if entering and pages.active == "player" and self.screen is pages.screen:
+            self.query_one("#pp", Button).focus()
+
+    def on_resize(self, event: events.Resize):
+        if self._layout_ready:
+            self.update_layout(event.size)
+
+    def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated):
+        if self._layout_ready:
+            self.update_layout(self.size)
+
     def on_mount(self):
         self.mpv = MPV(self.volume)
         self.query_one("#lib", DataTable).add_columns("#", "Title", "Artist")
@@ -1311,19 +1384,22 @@ class Sonora(App):
         self.query_one("#presetpanel").border_title = deco.format("THEMES")
         self.query_one("#slotpanel").border_title = deco.format("COLORS")
         self.query_one("#helppanel").border_title = deco.format("HELP")
-        self.query_one("#helptext", Static).update(build_help(CFG["keys"]))
+        self.query_one("#helptext", Static).update(build_help(CFG["keys"], self.palette))
         self.refresh_presets()
         self.refresh_slots()
         self.show_slot(COLOR_KEYS[0])
-        for w in ("#stars_top", "#stars_bot", "#stars_dl", "#dlstar"):
-            self.query_one(w).display = self.stars_on
+        if not self.stars_on:
+            for w in ("#stars_top", "#stars_bot", "#stars_dl", "#dlstar"):
+                self.query_one(w).display = False
         self.query_one("#filter").display = False
-        self.query_one("#cover", Static).update(Text("♪", style=THEME["dim"]))
+        self.query_one("#cover", Static).update(Text("♪", style=self.palette["dim"]))
         self.render_volume()
         self.render_seek(0, 0)                      # idle waveform before anything plays
         self.reload_library()
         self.call_after_refresh(self.restore_session)
         self.query_one("#lib").focus()
+        self._layout_ready = True
+        self.update_layout(self.size)
         self.set_interval(15, self.save_session)
         if CFG["player"].get("splash", True):
             self.push_screen(SplashScreen("intro"))
@@ -1400,6 +1476,7 @@ class Sonora(App):
 
     def apply_filter(self, q, keep=False):
         q = "" if self.mode == "queue" else q.lower()
+        colors = self.palette
         table = self.query_one("#lib", DataTable)
         row = table.cursor_row
         table.clear(columns=True)
@@ -1411,7 +1488,7 @@ class Sonora(App):
             table.add_columns("#", "Playlist", "Songs")
             for i, (kind, n) in enumerate(self.rows):
                 if kind == "new":
-                    table.add_row(Text(""), Text("＋ New playlist", style=THEME["accent2"]), Text(""), key=str(i))
+                    table.add_row(Text(""), Text("＋ New playlist", style=colors["accent2"]), Text(""), key=str(i))
                 else:
                     cnt = sum(1 for k in self.col["playlists"][n] if k in self.by_key)
                     table.add_row(Text(str(i)), Text(n), Text(str(cnt)), key=str(i))
@@ -1424,9 +1501,9 @@ class Sonora(App):
             for i, t in enumerate(self.view):
                 cell = Text()
                 if self.tkey(t) in fav:
-                    cell.append("♥ ", style=THEME["accent2"])
+                    cell.append("♥ ", style=colors["accent2"])
                 cell.append(display_title(t[2]))
-                extra = [Text("up next" if i < len(self.upnext) else "queue", style=THEME["dim"])] if queue_mode else []
+                extra = [Text("up next" if i < len(self.upnext) else "queue", style=colors["dim"])] if queue_mode else []
                 table.add_row(Text(str(i + 1)), cell, Text(t[0]), Text(t[1]), *extra, key=str(i))
         if keep and table.row_count:
             table.move_cursor(row=min(row, table.row_count - 1))
@@ -1826,9 +1903,11 @@ class Sonora(App):
         if e.input.id == "filter":
             self.apply_filter(e.value)
         elif e.input.id == "hex" and self._slot:
+            if self.terminal_theme:
+                return
             raw = e.value.strip().lstrip("#")
             c = norm_hex(raw) if len(raw) == 6 else None          # live preview once 6 digits are typed
-            if c and c != THEME[self._slot]:
+            if c and c != self.custom_theme[self._slot]:
                 self.apply_theme({self._slot: c})
 
     def on_input_submitted(self, e: Input.Submitted):
@@ -1840,7 +1919,7 @@ class Sonora(App):
             c = norm_hex(e.value)
             if c:
                 e.input.value = c
-                if c != THEME[self._slot]:
+                if c != self.custom_theme[self._slot]:
                     self.apply_theme({self._slot: c})
                 self.query_one("#slots").focus()
             else:
@@ -1867,7 +1946,11 @@ class Sonora(App):
     def on_option_list_option_selected(self, e: OptionList.OptionSelected):
         oid = e.option_list.id
         if oid == "presets":
-            self.apply_theme(PRESETS[list(PRESETS)[e.option_index]])
+            choice = e.option.id
+            if choice in ("terminal", "sonora"):
+                self.apply_theme({"mode": choice})
+            else:
+                self.apply_theme({**PRESETS[choice], "mode": "sonora"})
             self.show_slot(self._slot or COLOR_KEYS[0], force=True)
         elif oid == "slots":
             self.query_one("#hex").focus()
@@ -1883,7 +1966,8 @@ class Sonora(App):
         {"prev": self.do_previous, "pp": self.do_play_pause, "next": self.do_next,
          "dl_go": self.do_dl_go, "dl_cancel": self.do_dl_cancel, "dl_update": self.do_update_ytdlp,
          "tool_lyrics": self.do_lyrics_missing, "tool_rescan": self.do_rescan,
-         "set_save": self.do_set_save, "set_reset": self.do_set_reset}[e.button.id]()
+         "set_save": self.do_set_save, "set_reset": self.do_set_reset,
+         "terminal_background": self.toggle_terminal_background}[e.button.id]()
 
     def on_key(self, e):
         if isinstance(self.screen, ModalScreen):
@@ -1927,7 +2011,7 @@ class Sonora(App):
         opts = []
         for t, u, _ in res:
             line = Text()
-            line.append("✓ " if have(t, u) else "  ", style=THEME["accent2"])
+            line.append("✓ " if have(t, u) else "  ", style=self.palette["accent2"])
             line.append(f"{t} — {u}")
             opts.append(Option(line))
         ol.add_options(opts)
@@ -2022,7 +2106,7 @@ class Sonora(App):
 
     # ── library tools (settings page) ──
     def tool_say(self, text):
-        self.query_one("#tool_status", Static).update(Text(text, style=THEME["dim"], no_wrap=True, overflow="ellipsis"))
+        self.query_one("#tool_status", Static).update(Text(text, style=self.palette["dim"], no_wrap=True, overflow="ellipsis"))
 
     def do_rescan(self):
         self.reload_library()
@@ -2085,7 +2169,7 @@ class Sonora(App):
     def dl_tick(self):
         if self.query_one(TabbedContent).active != "download":
             return
-        th, st = THEME, self.dl
+        th, st = self.palette, self.dl
         status, bar = self.query_one("#dl_status", Static), self.query_one("#dl_bar", Static)
         wait = f"  · {len(self.dl_queue)} waiting" if self.dl_queue else ""
         if self.updating:
@@ -2182,7 +2266,15 @@ class Sonora(App):
 
     def set_paused(self, value):
         self.paused = value
-        self.query_one("#pp", Button).label = "PLAY" if value else "PAUSE"
+        self.update_play_button()
+
+    def update_play_button(self):
+        playing = self.idx is not None and not self.paused
+        if self.compact:
+            label = "Ⅱ" if playing else "▶"
+        else:
+            label = "PAUSE" if playing else "PLAY"
+        self.query_one("#pp", Button).label = label
 
     # ── rendering ──
     def tick(self):
@@ -2199,7 +2291,7 @@ class Sonora(App):
         self.render_cover()
 
     def render_seek(self, pos, dur):
-        th = THEME
+        th = self.palette
         self._seek_last = (pos, dur)
         sb = self.query_one("#seek", Seekbar)
         w = max(10, sb.size.width)
@@ -2258,12 +2350,12 @@ class Sonora(App):
         self._cur = key
         out = Text(no_wrap=True, overflow="ellipsis", justify="center")
         if lines is None:
-            out.append("no lyrics — press l to search", style=THEME["dim"])
+            out.append("no lyrics — press l to search", style=self.palette["dim"])
         else:
             lo = cur - n // 2
             for k in range(lo, lo + n):
                 txt = (lines[k] or "♪") if 0 <= k < len(lines) else ""
-                style = f"bold {THEME['accent2']}" if k == cur else THEME["dim"]
+                style = f"bold {self.palette['accent2']}" if k == cur else self.palette["dim"]
                 out.append(txt + ("\n" if k < lo + n - 1 else ""), style=style)
         self.query_one("#lyrics", Static).update(out)
 
@@ -2285,15 +2377,14 @@ class Sonora(App):
 
     def draw_star(self, sel, cap):
         box = self.query_one(sel).size
-        if box.height < 4:
-            return
-        cols = max(8, min(box.width, box.height * 2, cap))
-        self.query_one(sel, Static).update(star_text(cols, self.angle, THEME["accent"]))
+        cols = min(box.width, box.height * 2, cap)
+        if cols > 0:
+            self.query_one(sel, Static).update(star_text(cols, self.angle, self.palette["accent"]))
 
     def twinkle(self):
         if not self.stars_on:
             return
-        frame, th = int(time.time() / 0.6), THEME
+        frame, th = int(time.time() / 0.6), self.palette
         top = self.query_one("#stars_top", Static)
         row1 = star_row(top.size.width, frame, 1, th["accent"], th["dim"])
         row1.append("\n")
@@ -2312,33 +2403,36 @@ class Sonora(App):
         if self.star_active():
             return
         box = self.query_one("#cover").size
-        cols = max(8, min(box.width, box.height * 2, CFG["player"]["cover_cols"]))
+        cols = min(box.width, box.height * 2, CFG["player"]["cover_cols"])
+        if cols <= 0:
+            return
         key = (cols, self.cover_state, id(self.cover_img))
         if key == self._cover_key:
             return
         self._cover_key = key
         if self.cover_state == "ok":
-            out = cover_text(self.cover_img, cols, CFG["player"]["cover_style"])
+            out = cover_text(self.cover_img, cols, CFG["player"]["cover_style"], self.palette)
         else:
             msg = {"pillow": "install Pillow to see covers:\n.venv/bin/pip install pillow"}.get(
                 self.cover_state, "loading cover…")
-            out = Text(msg, style=THEME["dim"], justify="center")
+            out = Text(msg, style=self.palette["dim"], justify="center")
         self.query_one("#cover", Static).update(out)
 
-    def volume_text(self, n):
-        out = Text("VOL  ▕", style=THEME["dim"], no_wrap=True)
-        for i in range(Volbar.WIDTH):
+    def volume_text(self, width):
+        colors = self.palette
+        n = round(self.volume / 100 * width)
+        out = Text(Volbar.PREFIX, style=colors["dim"], no_wrap=True)
+        for i in range(width):
             if i < n:
-                out.append("█", lerp_hex(THEME["accent"], THEME["accent2"], i / (Volbar.WIDTH - 1)))
+                out.append("█", blend_color(colors["accent"], colors["accent2"], i / max(1, width - 1)))
             else:
-                out.append("░", THEME["line"])
-        out.append(f"▏ {self.volume}%", style=THEME["text"])
+                out.append("░", colors["line"])
+        out.append(f"▏ {self.volume}%", style=colors["text"])
         return out
 
     def render_volume(self):
-        n = round(self.volume / 100 * Volbar.WIDTH)
-        self.query_one("#volume", Static).update(
-            self.volume_text(n))
+        bar = self.query_one("#volume", Volbar)
+        bar.update(self.volume_text(bar.track_width))
 
     # ── key actions (bound through [keys] in config.toml) ──
     def do_play_pause(self):
@@ -2370,6 +2464,8 @@ class Sonora(App):
         self.render_volume()
 
     def do_filter(self):
+        if self.compact and self.query_one(TabbedContent).active == "player":
+            return
         f = self.query_one("#filter", Input)
         f.display = True
         f.focus()
@@ -2396,7 +2492,7 @@ class Sonora(App):
 
     def do_tab_player(self):
         self.query_one(TabbedContent).active = "player"
-        self.query_one("#lib").focus()
+        self.query_one("#pp" if self.compact else "#lib").focus()
 
     def do_tab_download(self):
         self.query_one(TabbedContent).active = "download"
@@ -2411,19 +2507,24 @@ class Sonora(App):
         if name == self._slot and not force:
             return
         self._slot = name
-        self.query_one("#hex", Input).value = THEME[name]
-        self.query_one("#hexlabel", Static).update(f"{name} — {SLOT_INFO[name]}   (Enter on a colour to edit)")
+        self.query_one("#hex", Input).value = self.custom_theme[name]
+        hint = "Edit these colors in your terminal settings." if self.terminal_theme else f"{name} — {SLOT_INFO[name]}   (Enter on a colour to edit)"
+        self.query_one("#hexlabel", Static).update(hint)
 
     def refresh_slots(self):
         ol = self.query_one("#slots", OptionList)
         hi = ol.highlighted or 0
         ol.clear_options()
+        ol.disabled = self.terminal_theme
+        self.query_one("#hex", Input).disabled = self.terminal_theme
+        colors = self.custom_theme
+        dim = self.palette["dim"]
         for k in COLOR_KEYS:
             t = Text()
-            t.append("▕", style=THEME["dim"])
-            t.append("   ", style=f"on {THEME[k]}")
-            t.append("▏ ", style=THEME["dim"])
-            t.append(f"{k:<11}{THEME[k]}   {SLOT_INFO[k]}")
+            t.append("▕", style=dim)
+            t.append("   ", style=f"on {colors[k]}")
+            t.append("▏ ", style=dim)
+            t.append(f"{k:<11}{colors[k]}   {SLOT_INFO[k]}")
             ol.add_option(Option(t, id=k))
         ol.highlighted = hi
 
@@ -2431,17 +2532,30 @@ class Sonora(App):
         ol = self.query_one("#presets", OptionList)
         hi = ol.highlighted
         ol.clear_options()
+        current = next((name for name, palette in PRESETS.items()
+                        if all(self.custom_theme[key] == palette[key] for key in COLOR_KEYS)), "sonora")
+        active = "terminal" if self.terminal_theme else current
+        ol.add_option(Option(("✦ " if active == "terminal" else "  ") + "Terminal", id="terminal"))
+        ol.add_option(Option(("✦ " if active == "sonora" else "  ") + "Custom colors", id="sonora"))
         for name, p in PRESETS.items():
-            t = Text(("✦ " if all(THEME[k] == p[k] for k in COLOR_KEYS) else "  ") + f"{name:<15}")
+            t = Text(("✦ " if active == name else "  ") + f"{name:<15}")
             t.append("  ", style=f"on {p['background']}")
             for k in ("accent", "accent2", "text"):
                 t.append("██", style=p[k])
-            ol.add_option(Option(t))
+            ol.add_option(Option(t, id=name))
         if hi is not None:
             ol.highlighted = hi
+        button = self.query_one("#terminal_background", Button)
+        button.disabled = self.terminal_theme
+        enabled = self.terminal_theme or self.custom_theme["terminal_background"]
+        button.label = "Terminal background: on" if enabled else "Terminal background: off"
+
+    def toggle_terminal_background(self):
+        self.apply_theme({"terminal_background": not self.custom_theme["terminal_background"]})
 
     def apply_theme(self, changes):
-        THEME.update(changes)
+        previous_mode = self.terminal_theme
+        self.custom_theme.update(changes)
         self.refresh_css(animate=False)          # re-reads $sn-* variables -> restyles every widget
         self._cover_key = None                   # redraw cover / star in the new colours
         self.render_volume()
@@ -2449,22 +2563,29 @@ class Sonora(App):
         self.twinkle()
         self.refresh_slots()
         self.refresh_presets()
-        self.query_one("#set_status", Static).update(Text("● unsaved — press SAVE to keep it", style=THEME["accent2"]))
+        if previous_mode != self.terminal_theme:
+            self.refresh_view()
+            self._cur = None
+            self.query_one("#helptext", Static).update(build_help(CFG["keys"], self.palette))
+        self.query_one("#set_status", Static).update(Text("● unsaved — press SAVE to keep it", style=self.palette["accent2"]))
 
     def do_set_save(self):
-        save_theme(THEME)
-        self.query_one("#set_status", Static).update(Text(f"✓ saved to {CONFIG_FILE}", style=THEME["accent"]))
+        save_theme(self.custom_theme)
+        self.query_one("#set_status", Static).update(Text(f"✓ saved to {CONFIG_FILE}", style=self.palette["accent"]))
         self.notify("colours saved")
 
     def do_set_reset(self):
-        self.apply_theme(PRESETS["Sonora Purple"])
+        self.apply_theme({**PRESETS["Sonora Purple"], "mode": "sonora"})
         self.show_slot(self._slot or COLOR_KEYS[0], force=True)
 
 
 def main():
+    if sys.argv[1:] == ["--version"]:
+        print(f"Sonora {VERSION}")
+        return
     missing = [b for b in ("mpv", "ffmpeg") if not shutil.which(b)]
     if missing:
-        hint = "winget install mpv ffmpeg  (or scoop install mpv ffmpeg)" if IS_WIN else f"sudo apt install {' '.join(missing)}"
+        hint = "see the Windows installation instructions in README.md" if IS_WIN else "run ./install"
         sys.exit(f"missing programs: {', '.join(missing)}  ->  {hint}")
     Sonora().run()
 

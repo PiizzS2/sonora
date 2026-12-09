@@ -1,33 +1,37 @@
 #!/usr/bin/env bash
-# Sonora installer: sets up dependencies in a private venv and creates a `sonora` command.
-# Run it from the folder you want Sonora to live in:  ./install
+# Run this from the extracted Sonora folder to install or update it.
 set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "==> Installing system packages (python, mpv, ffmpeg)"
-if command -v pacman >/dev/null; then
-  sudo pacman -S --needed --noconfirm python mpv ffmpeg
-elif command -v apt >/dev/null; then
-  sudo apt install -y python3 python3-venv mpv ffmpeg
-elif command -v dnf >/dev/null; then
-  sudo dnf install -y python3 mpv ffmpeg-free
-else
-  echo "Unknown distro: install python (3.11+), mpv and ffmpeg yourself, then re-run."
+if ! command -v mpv >/dev/null || ! command -v ffmpeg >/dev/null ||
+   ! python3 -c 'import ensurepip, venv' >/dev/null 2>&1; then
+  echo "==> Installing system packages (Python, MPV, FFmpeg)"
+  if command -v pacman >/dev/null; then
+    sudo pacman -S --needed python mpv ffmpeg
+  elif command -v apt >/dev/null; then
+    sudo apt install python3 python3-venv mpv ffmpeg
+  elif command -v dnf >/dev/null; then
+    sudo dnf install python3 mpv ffmpeg-free
+  else
+    echo "Install Python 3.11+ with venv, MPV and FFmpeg, then run ./install again." >&2
+    exit 1
+  fi
 fi
 
-echo "==> Creating virtual environment and installing Python packages"
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  echo "Sonora requires Python 3.11 or newer." >&2
+  exit 1
+fi
+
+echo "==> Installing Sonora in a private virtual environment"
 python3 -m venv "$DIR/.venv"
-"$DIR/.venv/bin/pip" install -U pip
-"$DIR/.venv/bin/pip" install -U -r "$DIR/requirements.txt"
+"$DIR/.venv/bin/python" -m pip install -U -r "$DIR/requirements.txt"
 
-echo "==> Creating the 'sonora' command"
 mkdir -p "$HOME/.local/bin"
-cat > "$HOME/.local/bin/sonora" <<LAUNCH
-#!/usr/bin/env bash
-exec "$DIR/.venv/bin/python" "$DIR/sonora.py" "\$@"
-LAUNCH
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  printf 'exec %q %q "$@"\n' "$DIR/.venv/bin/python" "$DIR/sonora.py"
+} > "$HOME/.local/bin/sonora"
 chmod +x "$HOME/.local/bin/sonora"
-
-echo
-echo "Done. Start it with:  sonora"
-echo "(if 'command not found', open a new terminal or run: source ~/.profile)"
+"$HOME/.local/bin/sonora" --version
+printf '\nStart Sonora with sonora or %s/.local/bin/sonora\n' "$HOME"
